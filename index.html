@@ -34,6 +34,8 @@
   .pal i{width:22px;height:22px;border:1px solid #fff;border-radius:3px;display:block}
   .hint{font-size:12px;opacity:.8;margin-top:6px;line-height:1.5}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #outC.edit{touch-action:none;cursor:crosshair;outline:2px dashed #ffe9a8}
+  .btn.on{background:#c04010}
   #msg{font-size:13px;color:#ffe9a8;margin-top:6px;min-height:1.2em}
 </style>
 </head>
@@ -55,6 +57,13 @@
   <div class="chk"><input type="checkbox" id="rmbg" checked><label for="rmbg">背景を消す（自動）</label></div>
   <div class="chk"><input type="checkbox" id="holes" checked><label for="holes">キャラのすき間に残る青い所も消す</label></div>
   <div class="hint" style="margin-top:2px">青い服や青いマークまで消えるときは、これをオフにしてください。</div>
+  <label class="row">ふちの色残りを削る（黒い輪郭線の外に残った色を消す）</label>
+  <select id="peel">
+    <option value="0">削らない</option>
+    <option value="1" selected>弱（少しだけ）</option>
+    <option value="2">中</option>
+    <option value="3">強（輪郭のない絵は削れすぎることも）</option>
+  </select>
   <div class="chk"><input type="checkbox" id="fc" checked><label for="fc">ファミコンの色にする</label></div>
   <div class="chk"><input type="checkbox" id="denoise" checked><label for="denoise">ざらつきを消す（色のまとまりをきれいに）</label></div>
 </div>
@@ -62,6 +71,21 @@
 <div class="win">
   <h2>③ できあがり</h2>
   <div class="stage"><canvas id="outC"></canvas></div>
+  <div class="two">
+    <button class="btn" id="mFill">タップで消す</button>
+    <button class="btn" id="mBrush">なぞって消す</button>
+  </div>
+  <label class="row" style="margin-top:8px">「タップで消す」で消す色の幅</label>
+  <select id="tol">
+    <option value="0">タップした色だけ</option>
+    <option value="2500" selected>近い色もいっしょに</option>
+    <option value="7000">もっと近い色もいっしょに</option>
+  </select>
+  <div class="two">
+    <button class="btn" id="undo">ひとつ戻す</button>
+    <button class="btn" id="redo0">手直しを全部やめる</button>
+  </div>
+  <div class="hint" id="editHint">「タップで消す」：タップした所と、つながっている同じ色だけが消えます（輪郭線の中の同じ色は消えません）。「なぞって消す」：指でなぞった所が消えます。</div>
   <div class="pal" id="pal"></div>
   <label class="row">番号（ファイル名になります。空なら fc-color.png）</label>
   <input type="text" id="num" inputmode="numeric" maxlength="4" placeholder="例：12 → 012.png" style="width:100%;padding:10px;border-radius:6px;border:2px solid var(--silver);background:#000040;color:#fff;font-size:16px">
@@ -96,6 +120,7 @@ function fileName(){
   const v=($('num').value||'').replace(/[^0-9]/g,'');
   return v?v.padStart(3,'0')+'.png':'fc-color.png';
 }
+const undoStack=[]; let editMode=null;
 let srcImg=null, resultBlob=null, resultCanvas=null, origCanvas=null, showOrig=false;
 
 const dist=(a,b)=>{const dr=a[0]-b[0],dg=a[1]-b[1],db=a[2]-b[2];return .30*dr*dr+.59*dg*dg+.11*db*db;};
@@ -246,8 +271,30 @@ function process(){
   const hasAlpha=tr>0.02*N;
   // 背景消し用に、透明部分は白と合成した色で見る
   let msg='';
-  if(hasAlpha){ msg='透明な背景の画像でした。そのまま使います。'; }
+  if(hasAlpha){
+    msg='透明な背景の画像でした。そのまま使います。';
+    // 周りに残った小さなゴミ（うすい点）だけ消す
+    const al=label(fg,w,h,true), mk=Math.max(300,0.0002*N), dr=new Uint8Array(al.comps.length+1);
+    al.comps.forEach(c=>{ if(c.area<mk) dr[c.id]=1; });
+    for(let i=0;i<N;i++) if(fg[i]&&dr[al.lab[i]]) fg[i]=0;
+  }
   else if($('rmbg').checked){ removeBackground(data,w,h,fg,$('holes').checked); msg='背景を消しました。'; }
+  // ふちの色残りを削る：外側にふれた、黒っぽくないドットを、輪郭線に当たるまで削る
+  const peelK=+$('peel').value;
+  if(peelK>0){
+    const steps=Math.max(1,Math.round(Math.max(w,h)*0.0035*peelK));
+    const dark=i=>{ const r=data[i*4],g=data[i*4+1],b=data[i*4+2]; return Math.max(r,g,b)<105; };
+    for(let it=0;it<steps;it++){
+      const rm=[];
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const i=y*w+x; if(!fg[i]) continue;
+        const edge=(x>0&&!fg[i-1])||(x<w-1&&!fg[i+1])||(y>0&&!fg[i-w])||(y<h-1&&!fg[i+w]);
+        if(edge&&!dark(i)) rm.push(i);
+      }
+      if(!rm.length) break;
+      rm.forEach(i=>{fg[i]=0;});
+    }
+  }
   // 範囲を切り出す
   let x0=w,x1=-1,y0=h,y1=-1;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++) if(fg[y*w+x]){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
@@ -295,7 +342,7 @@ function process(){
     img.data[q+3]=255;
   }
   ox.putImageData(img,0,0);
-  resultCanvas=out; updateBlob();
+  resultCanvas=out; undoStack.length=0; updateBlob();
   // 元の絵（同じ範囲）
   const oc=document.createElement('canvas'); oc.width=cw; oc.height=ch;
   oc.getContext('2d').drawImage(cv,x0,y0,cw,ch,0,0,cw,ch); origCanvas=oc;
@@ -354,7 +401,7 @@ $('num').addEventListener('change',()=>{
 try{ const n=localStorage.getItem('fcNum'); if(n) $('num').value=n; }catch(e){}
 $('size').addEventListener('change',updateBlob);
 $('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
-['rmbg','holes','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
+['rmbg','holes','fc','denoise','peel'].forEach(id=>$(id).addEventListener('change',process));
 $('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
 $('share').addEventListener('click',async()=>{
   if(!resultBlob) { $('shareHint').textContent='少し待ってからもう一度押してください。'; return; }
@@ -371,6 +418,65 @@ $('dl').addEventListener('click',()=>{
   const a=document.createElement('a'); a.href=URL.createObjectURL(resultBlob); a.download=fileName();
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 });
+
+// ---- 手直し（消しゴム）----
+function setMode(m){
+  editMode=(editMode===m)?null:m;
+  $('mFill').classList.toggle('on',editMode==='fill'); $('mBrush').classList.toggle('on',editMode==='brush');
+  $('outC').classList.toggle('edit',!!editMode);
+  $('mFill').textContent=editMode==='fill'?'タップで消す（ON）':'タップで消す';
+  $('mBrush').textContent=editMode==='brush'?'なぞって消す（ON）':'なぞって消す';
+}
+$('mFill').addEventListener('click',()=>setMode('fill'));
+$('mBrush').addEventListener('click',()=>setMode('brush'));
+function snap(){
+  const c=resultCanvas; undoStack.push(c.getContext('2d').getImageData(0,0,c.width,c.height));
+  if(undoStack.length>30) undoStack.shift();
+}
+$('undo').addEventListener('click',()=>{
+  const im=undoStack.pop(); if(!im||!resultCanvas) return;
+  resultCanvas.getContext('2d').putImageData(im,0,0); updateBlob(); draw();
+});
+$('redo0').addEventListener('click',()=>{ if(srcImg) process(); });
+function pt(e){
+  const c=$('outC'), r=c.getBoundingClientRect();
+  return [Math.floor((e.clientX-r.left)*c.width/r.width), Math.floor((e.clientY-r.top)*c.height/r.height)];
+}
+function fillErase(sx,sy){
+  const c=resultCanvas, w=c.width, h=c.height, x=c.getContext('2d'), im=x.getImageData(0,0,w,h), d=im.data;
+  if(sx<0||sy<0||sx>=w||sy>=h) return false;
+  const s0=(sy*w+sx)*4; if(d[s0+3]<128) return false;
+  const base=[d[s0],d[s0+1],d[s0+2]];
+  let tol=+$('tol').value; if(Math.max(base[0],base[1],base[2])<110) tol=0; // 黒っぽい色は、輪郭線まで消えないよう「同じ色だけ」
+  const seen=new Uint8Array(w*h), st=[sy*w+sx]; seen[sy*w+sx]=1; let n=0;
+  while(st.length){
+    const i=st.pop(); d[i*4+3]=0; n++; const px=i%w, py=(i/w)|0;
+    const go=j=>{ if(seen[j]) return; seen[j]=1; if(d[j*4+3]<128) return;
+      if(dist([d[j*4],d[j*4+1],d[j*4+2]],base)<=tol) st.push(j); };
+    if(px>0)go(i-1); if(px<w-1)go(i+1); if(py>0)go(i-w); if(py<h-1)go(i+w);
+  }
+  x.putImageData(im,0,0); return n>0;
+}
+function brushErase(cx,cy){
+  const c=resultCanvas, x=c.getContext('2d'), r=Math.max(2,Math.round(c.width*0.006));
+  x.save(); x.globalCompositeOperation='destination-out'; x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.fill(); x.restore();
+}
+let stroking=false, lastPt=null;
+$('outC').addEventListener('pointerdown',e=>{
+  if(!editMode||!resultCanvas) return; e.preventDefault();
+  $('outC').setPointerCapture&&$('outC').setPointerCapture(e.pointerId);
+  const [px,py]=pt(e); snap();
+  if(editMode==='fill'){ if(!fillErase(px,py)) undoStack.pop(); updateBlob(); draw(); }
+  else{ stroking=true; lastPt=[px,py]; brushErase(px,py); draw(); }
+});
+$('outC').addEventListener('pointermove',e=>{
+  if(!stroking) return; e.preventDefault();
+  const [px,py]=pt(e), [lx,ly]=lastPt, n=Math.max(1,Math.ceil(Math.hypot(px-lx,py-ly)/2));
+  for(let k=1;k<=n;k++) brushErase(lx+(px-lx)*k/n, ly+(py-ly)*k/n);
+  lastPt=[px,py]; draw();
+});
+const endStroke=()=>{ if(stroking){ stroking=false; updateBlob(); } };
+$('outC').addEventListener('pointerup',endStroke); $('outC').addEventListener('pointercancel',endStroke);
 </script>
 </body>
 </html>
