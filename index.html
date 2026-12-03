@@ -63,6 +63,9 @@
   <h2>③ できあがり</h2>
   <div class="stage"><canvas id="outC"></canvas></div>
   <div class="pal" id="pal"></div>
+  <label class="row">番号（ファイル名になります。空なら fc-color.png）</label>
+  <input type="text" id="num" inputmode="numeric" maxlength="4" placeholder="例：12 → 012.png" style="width:100%;padding:10px;border-radius:6px;border:2px solid var(--silver);background:#000040;color:#fff;font-size:16px">
+  <div class="hint">番号を入れて「ファイルに保存」→ iPhoneの「ファイル」に保存すると、GitHubにその名前のままアップロードできます。</div>
   <label class="row">保存サイズ（小さくすると軽くなる）</label>
   <select id="size">
     <option value="1">そのまま</option>
@@ -89,6 +92,10 @@ const NES_HEX=["3C3C3C","7C7C7C","0000FC","0000BC","4428BC","940084","A80020","A
 "FCFCFC","A4E4FC","B8B8F8","D8B8F8","F8B8F8","F8A4C0","F0D0B0","FCE0A8","F8D878","D8F878","B8F8B8","B8F8D8","00FCFC","F8D8F8"];
 const NES=NES_HEX.map(h=>[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]);
 const $=id=>document.getElementById(id);
+function fileName(){
+  const v=($('num').value||'').replace(/[^0-9]/g,'');
+  return v?v.padStart(3,'0')+'.png':'fc-color.png';
+}
 let srcImg=null, resultBlob=null, resultCanvas=null, origCanvas=null, showOrig=false;
 
 const dist=(a,b)=>{const dr=a[0]-b[0],dg=a[1]-b[1],db=a[2]-b[2];return .30*dr*dr+.59*dg*dg+.11*db*db;};
@@ -338,13 +345,18 @@ $('file').addEventListener('change',e=>{
   const img=new Image(); img.onload=()=>{ srcImg=img; showOrig=false; $('cmp').textContent='元の色と見比べる'; process(); };
   img.src=URL.createObjectURL(f);
 });
+$('num').addEventListener('change',()=>{
+  const v=$('num').value.replace(/[^0-9]/g,''); $('num').value=v?v.padStart(3,'0'):'';
+  try{ localStorage.setItem('fcNum',$('num').value); }catch(e){}
+});
+try{ const n=localStorage.getItem('fcNum'); if(n) $('num').value=n; }catch(e){}
 $('size').addEventListener('change',updateBlob);
 $('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
 ['rmbg','holes','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
 $('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
 $('share').addEventListener('click',async()=>{
   if(!resultBlob) { $('shareHint').textContent='少し待ってからもう一度押してください。'; return; }
-  const f=new File([resultBlob],'fc-color.png',{type:'image/png'});
+  const f=new File([resultBlob],fileName(),{type:'image/png'});
   try{
     if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; }
   }catch(e){ if(e&&e.name==='AbortError') return; }
@@ -354,7 +366,7 @@ $('share').addEventListener('click',async()=>{
 });
 $('dl').addEventListener('click',()=>{
   if(!resultBlob) return;
-  const a=document.createElement('a'); a.href=URL.createObjectURL(resultBlob); a.download='fc-color.png';
+  const a=document.createElement('a'); a.href=URL.createObjectURL(resultBlob); a.download=fileName();
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 });
 </script>
