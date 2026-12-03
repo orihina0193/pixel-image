@@ -53,6 +53,8 @@
   <label class="row">色の数（ファミコンの色から選ぶ）<b id="vK">16</b></label>
   <input type="range" id="colors" min="6" max="32" step="1" value="16">
   <div class="chk"><input type="checkbox" id="rmbg" checked><label for="rmbg">背景を消す（自動）</label></div>
+  <div class="chk"><input type="checkbox" id="holes" checked><label for="holes">キャラのすき間に残る青い所も消す</label></div>
+  <div class="hint" style="margin-top:2px">青い服や青いマークまで消えるときは、これをオフにしてください。</div>
   <div class="chk"><input type="checkbox" id="fc" checked><label for="fc">ファミコンの色にする</label></div>
   <div class="chk"><input type="checkbox" id="denoise" checked><label for="denoise">ざらつきを消す（色のまとまりをきれいに）</label></div>
 </div>
@@ -114,7 +116,7 @@ function hsvAt(d,i){
   if(c>0){ if(mx===r) hh=((g-b)/c+6)%6; else if(mx===g) hh=(b-r)/c+2; else hh=(r-g)/c+4; hh*=60; }
   return [hh,s,mx];
 }
-function removeBackground(d,w,h,fg){
+function removeBackground(d,w,h,fg,holes){
   const N=w*h;
   // 1) 四隅の色に近い部分を、外側からつながる範囲だけ消す
   const cs=[0,w-1,(h-1)*w,N-1]; const base=[0,0,0];
@@ -139,7 +141,20 @@ function removeBackground(d,w,h,fg){
   let big=0; bl.comps.forEach(c=>{ if(c.area>big) big=c.area; });
   if(big>=0.08*N){
     const minA=Math.max(1500,0.001*N), rem=new Uint8Array(N);
-    for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&bl.comps[l-1].area>=minA) rem[i]=1; }
+    let sr=0,sg=0,sb=0,sn=0;
+    for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&bl.comps[l-1].area>=minA){ rem[i]=1; sr+=d[i*4]; sg+=d[i*4+1]; sb+=d[i*4+2]; sn++; } }
+    // キャラのすき間にのぞく小さな青い穴（背景と同じ青で、ぎっしりつまった塊）も消す
+    if(holes){
+      const bgc=[sr/sn,sg/sn,sb/sn], acc=bl.comps.map(()=>[0,0,0]);
+      for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l){ const a=acc[l-1]; a[0]+=d[i*4]; a[1]+=d[i*4+1]; a[2]+=d[i*4+2]; } }
+      const smallOK=bl.comps.map((c,k)=>{
+        if(c.area>=minA||c.area<12) return false;
+        const m=[acc[k][0]/c.area,acc[k][1]/c.area,acc[k][2]/c.area];
+        const fill=c.area/((c.x1-c.x0+1)*(c.y1-c.y0+1));
+        return dist(m,bgc)<=2500&&fill>=0.45;
+      });
+      for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&smallOK[l-1]) rem[i]=1; }
+    }
     // 縁のにじみも消す（3ドットぶん広げる）
     for(let it=0;it<3;it++){
       const nx=rem.slice();
@@ -214,7 +229,7 @@ function process(){
   // 背景消し用に、透明部分は白と合成した色で見る
   let msg='';
   if(hasAlpha){ msg='透明な背景の画像でした。そのまま使います。'; }
-  else if($('rmbg').checked){ removeBackground(data,w,h,fg); msg='背景を消しました。'; }
+  else if($('rmbg').checked){ removeBackground(data,w,h,fg,$('holes').checked); msg='背景を消しました。'; }
   // 範囲を切り出す
   let x0=w,x1=-1,y0=h,y1=-1;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++) if(fg[y*w+x]){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
@@ -287,7 +302,7 @@ $('file').addEventListener('change',e=>{
   img.src=URL.createObjectURL(f);
 });
 $('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
-['rmbg','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
+['rmbg','holes','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
 $('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
 $('share').addEventListener('click',async()=>{
   if(!resultBlob) { $('shareHint').textContent='少し待ってからもう一度押してください。'; return; }
