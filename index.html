@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ドット絵 背景消し＋ファミコン色</title>
+<style>
+  :root{--blue1:#1c3cb4;--blue2:#000070;--silver:#e8e8f0;--shade:#8890b8}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#000;color:#fff;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;
+       padding:12px;padding-bottom:40px;max-width:640px;margin-inline:auto}
+  h1{font-size:18px;margin:4px 0 12px;text-align:center;letter-spacing:.08em}
+  .win{background:linear-gradient(180deg,var(--blue1),var(--blue2));border:3px solid var(--silver);
+       border-radius:10px;box-shadow:0 0 0 2px #000, inset 0 0 0 2px var(--shade);padding:12px;margin-bottom:12px}
+  .win h2{font-size:14px;margin:0 0 8px;color:#ffe9a8}
+  label.row{display:block;margin:10px 0 2px;font-size:13px}
+  label.row b{float:right;color:#ffe9a8;font-weight:normal}
+  input[type=range]{width:100%}
+  select,.btn{font:inherit;font-size:15px}
+  select{width:100%;padding:8px;border-radius:6px;border:2px solid var(--silver);background:#000040;color:#fff}
+  .btn{display:block;width:100%;padding:12px;margin-top:8px;border-radius:8px;border:2px solid var(--silver);
+       background:#000040;color:#fff;text-align:center;cursor:pointer}
+  .btn:active{background:#2840c0}
+  .btn.main{background:#2840c0}
+  .chk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px}
+  .chk input{width:20px;height:20px}
+  #file{display:none}
+  .stage{display:flex;justify-content:center;align-items:center;min-height:120px;
+         background:conic-gradient(#222 25%,#333 0 50%,#222 0 75%,#333 0) 0 0/16px 16px;
+         border-radius:6px;padding:8px;overflow:auto}
+  canvas{max-width:100%;height:auto;image-rendering:pixelated}
+  #outC{max-height:460px;width:auto}
+  .pal{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+  .pal i{width:22px;height:22px;border:1px solid #fff;border-radius:3px;display:block}
+  .hint{font-size:12px;opacity:.8;margin-top:6px;line-height:1.5}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #msg{font-size:13px;color:#ffe9a8;margin-top:6px;min-height:1.2em}
+</style>
+</head>
+<body>
+<h1>ドット絵 背景消し＋ファミコン色</h1>
+
+<div class="win">
+  <h2>① 絵をえらぶ</h2>
+  <label class="btn main" for="file">画像をアップロード</label>
+  <input type="file" id="file" accept="image/*">
+  <div class="hint">AIが描いたドット絵や、iPhoneで切り抜いた透明PNGが使えます。丸いフレームや単色の背景は自動で消えます。</div>
+  <div id="msg"></div>
+</div>
+
+<div class="win">
+  <h2>② 設定</h2>
+  <label class="row">色の数（ファミコンの色から選ぶ）<b id="vK">16</b></label>
+  <input type="range" id="colors" min="6" max="32" step="1" value="16">
+  <div class="chk"><input type="checkbox" id="rmbg" checked><label for="rmbg">背景を消す（自動）</label></div>
+  <div class="chk"><input type="checkbox" id="fc" checked><label for="fc">ファミコンの色にする</label></div>
+  <div class="chk"><input type="checkbox" id="denoise" checked><label for="denoise">ざらつきを消す（色のまとまりをきれいに）</label></div>
+</div>
+
+<div class="win">
+  <h2>③ できあがり</h2>
+  <div class="stage"><canvas id="outC"></canvas></div>
+  <div class="pal" id="pal"></div>
+  <div class="two">
+    <button class="btn main" id="dl">透明PNGで保存</button>
+    <button class="btn" id="cmp">元の色と見比べる</button>
+  </div>
+  <div class="hint" id="info"></div>
+</div>
+
+<script>
+const NES_HEX=["3C3C3C","7C7C7C","0000FC","0000BC","4428BC","940084","A80020","A81000","881400","503000","007800","006800","005800","004058","000000",
+"BCBCBC","0078F8","0058F8","6844FC","D800CC","E40058","F83800","E45C10","AC7C00","00B800","00A800","00A844","008888",
+"F8F8F8","3CBCFC","6888FC","9878F8","F878F8","F85898","F87858","FCA044","F8B800","B8F818","58D854","58F898","00E8D8","787878",
+"FCFCFC","A4E4FC","B8B8F8","D8B8F8","F8B8F8","F8A4C0","F0D0B0","FCE0A8","F8D878","D8F878","B8F8B8","B8F8D8","00FCFC","F8D8F8"];
+const NES=NES_HEX.map(h=>[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]);
+const $=id=>document.getElementById(id);
+let srcImg=null, resultCanvas=null, origCanvas=null, showOrig=false;
+
+const dist=(a,b)=>{const dr=a[0]-b[0],dg=a[1]-b[1],db=a[2]-b[2];return .30*dr*dr+.59*dg*dg+.11*db*db;};
+function nearestIdx(r,g,b,pal){
+  let bi=0,bd=1e18;
+  for(let i=0;i<pal.length;i++){const p=pal[i],dr=r-p[0],dg=g-p[1],db=b-p[2],d=.30*dr*dr+.59*dg*dg+.11*db*db;if(d<bd){bd=d;bi=i;}}
+  return bi;
+}
+
+// つながった塊に番号をふる（mask=1の部分）
+function label(mask,w,h,eight){
+  const N=w*h, lab=new Int32Array(N), q=new Int32Array(N), comps=[];
+  for(let s=0;s<N;s++){
+    if(!mask[s]||lab[s]) continue;
+    const id=comps.length+1; let qs=0,qe=0; q[qe++]=s; lab[s]=id;
+    let area=0,x0=w,x1=0,y0=h,y1=0;
+    while(qs<qe){
+      const i=q[qs++], x=i%w, y=(i/w)|0; area++;
+      if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        if(!dx&&!dy) continue; if(!eight&&dx&&dy) continue;
+        const nx=x+dx, ny=y+dy; if(nx<0||ny<0||nx>=w||ny>=h) continue;
+        const j=ny*w+nx; if(mask[j]&&!lab[j]){ lab[j]=id; q[qe++]=j; }
+      }
+    }
+    comps.push({id,area,x0,x1,y0,y1});
+  }
+  return {lab,comps};
+}
+
+function hsvAt(d,i){
+  const r=d[i*4]/255,g=d[i*4+1]/255,b=d[i*4+2]/255, mx=Math.max(r,g,b), mn=Math.min(r,g,b), c=mx-mn;
+  const s=mx?c/mx:0; let hh=0;
+  if(c>0){ if(mx===r) hh=((g-b)/c+6)%6; else if(mx===g) hh=(b-r)/c+2; else hh=(r-g)/c+4; hh*=60; }
+  return [hh,s,mx];
+}
+function removeBackground(d,w,h,fg){
+  const N=w*h;
+  // 1) 四隅の色に近い部分を、外側からつながる範囲だけ消す
+  const cs=[0,w-1,(h-1)*w,N-1]; const base=[0,0,0];
+  cs.forEach(i=>{base[0]+=d[i*4]/4;base[1]+=d[i*4+1]/4;base[2]+=d[i*4+2]/4;});
+  const close=i=>dist([d[i*4],d[i*4+1],d[i*4+2]],base)<=1600;
+  const seen=new Uint8Array(N), st=[], outside=new Uint8Array(N);
+  const push=i=>{ if(!seen[i]){ seen[i]=1; if(close(i)) st.push(i); } };
+  for(let x=0;x<w;x++){push(x);push((h-1)*w+x);}
+  for(let y=0;y<h;y++){push(y*w);push(y*w+w-1);}
+  while(st.length){
+    const i=st.pop(); fg[i]=0; outside[i]=1; const x=i%w,y=(i/w)|0;
+    if(x>0)push(i-1); if(x<w-1)push(i+1); if(y>0)push(i-w); if(y<h-1)push(i+w);
+  }
+  // 2) 大きな青い背景（丸いフレームの中など）を消す
+  const blue=new Uint8Array(N);
+  for(let i=0;i<N;i++){
+    if(!fg[i]) continue;
+    const [hh,sat,v]=hsvAt(d,i);
+    if(sat>0.22&&v>0.45&&hh>=185&&hh<=240) blue[i]=1;
+  }
+  const bl=label(blue,w,h,false);
+  let big=0; bl.comps.forEach(c=>{ if(c.area>big) big=c.area; });
+  if(big>=0.08*N){
+    const minA=Math.max(1500,0.001*N), rem=new Uint8Array(N);
+    for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&bl.comps[l-1].area>=minA) rem[i]=1; }
+    // 縁のにじみも消す（3ドットぶん広げる）
+    for(let it=0;it<3;it++){
+      const nx=rem.slice();
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const i=y*w+x; if(rem[i]) continue;
+        if((x>0&&rem[i-1])||(x<w-1&&rem[i+1])||(y>0&&rem[i-w])||(y<h-1&&rem[i+w])) nx[i]=1;
+      }
+      rem.set(nx);
+    }
+    // 背景のうすい水色の線（格子もよう）も、背景からつながっている所は消す
+    const q=[]; for(let i=0;i<N;i++) if(rem[i]) q.push(i);
+    while(q.length){
+      const i=q.pop(), x=i%w, y=(i/w)|0;
+      const tryp=j=>{ if(!rem[j]&&fg[j]){ const [hh,sat,v]=hsvAt(d,j); if(sat>0.06&&v>0.55&&hh>=180&&hh<=250){ rem[j]=1; q.push(j); } } };
+      if(x>0)tryp(i-1); if(x<w-1)tryp(i+1); if(y>0)tryp(i-w); if(y<h-1)tryp(i+w);
+    }
+    for(let i=0;i<N;i++) if(rem[i]) fg[i]=0;
+  }
+  // 2.5) 丸い枠の線を消す（四方向とも、端から最初に出てくる線がうすい＝丸い枠がある）
+  const firstRun=(get,len)=>{ let i=0; while(i<len&&!get(i)) i++; let j=i; while(j<len&&get(j)) j++; return (i<len&&j<len)?(j-i):-1; };
+  const rl=[firstRun(k=>fg[(h>>1)*w+k],w), firstRun(k=>fg[(h>>1)*w+(w-1-k)],w), firstRun(k=>fg[k*w+(w>>1)],h), firstRun(k=>fg[(h-1-k)*w+(w>>1)],h)];
+  if(rl.every(v=>v>0&&v<0.05*Math.min(w,h))){
+    const D=Math.ceil(Math.max(...rl)*1.5), depth=new Int16Array(N).fill(-1), q2=[];
+    for(let i=0;i<N;i++){
+      if(!fg[i]) continue; const x=i%w,y=(i/w)|0;
+      if((x>0&&outside[i-1])||(x<w-1&&outside[i+1])||(y>0&&outside[i-w])||(y<h-1&&outside[i+w])){ depth[i]=0; q2.push(i); }
+    }
+    for(let qi=0;qi<q2.length;qi++){
+      const i=q2[qi]; fg[i]=0; if(depth[i]>=D) continue; const x=i%w,y=(i/w)|0;
+      const tr=j=>{ if(depth[j]<0&&fg[j]){ const [,,v]=hsvAt(d,j); if(v<0.4){ depth[j]=depth[i]+1; q2.push(j); } } };
+      if(x>0)tr(i-1); if(x<w-1)tr(i+1); if(y>0)tr(i-w); if(y<h-1)tr(i+w);
+    }
+  }
+  // 3) 丸い枠の線など、画像いっぱいに広がる細い塊を消す／小さなゴミも消す
+  const fl=label(fg,w,h,true); let maxA=0; fl.comps.forEach(c=>{ if(c.area>maxA) maxA=c.area; });
+  const minKeep=Math.max(300,0.0002*N), drop=new Uint8Array(fl.comps.length+1);
+  fl.comps.forEach(c=>{
+    const ring=(c.x1-c.x0+1>=0.9*w)&&(c.y1-c.y0+1>=0.9*h)&&(c.area<maxA||c.area<0.25*(c.x1-c.x0+1)*(c.y1-c.y0+1));
+    if(c.area<minKeep||ring) drop[c.id]=1;
+  });
+  for(let i=0;i<N;i++) if(fg[i]&&drop[fl.lab[i]]) fg[i]=0;
+}
+
+function pickNES(samples,K){
+  const cnt=new Array(NES.length).fill(0);
+  for(let i=0;i<samples.length;i+=3) cnt[nearestIdx(samples[i],samples[i+1],samples[i+2],NES)]++;
+  let first=0; cnt.forEach((c,i)=>{ if(c>cnt[first]) first=i; });
+  const chosen=[first];
+  while(chosen.length<K){
+    let best=-1,bs=0;
+    for(let i=0;i<NES.length;i++){
+      if(chosen.includes(i)||!cnt[i]) continue;
+      let dm=1e18; for(const j of chosen){ const e=dist(NES[i],NES[j]); if(e<dm) dm=e; }
+      const s=Math.sqrt(cnt[i])*Math.sqrt(dm); if(s>bs){bs=s;best=i;}
+    }
+    if(best<0) break; chosen.push(best);
+  }
+  return chosen.map(i=>NES[i]);
+}
+
+function process(){
+  if(!srcImg) return;
+  const K=+$('colors').value;
+  let w=srcImg.naturalWidth, h=srcImg.naturalHeight; const sc=Math.min(1,1400/Math.max(w,h));
+  w=Math.round(w*sc); h=Math.round(h*sc);
+  const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+  const cx=cv.getContext('2d',{willReadFrequently:true}); cx.drawImage(srcImg,0,0,w,h);
+  const data=cx.getImageData(0,0,w,h).data, N=w*h;
+  const fg=new Uint8Array(N); let tr=0;
+  for(let i=0;i<N;i++){ if(data[i*4+3]>=128) fg[i]=1; else tr++; }
+  const hasAlpha=tr>0.02*N;
+  // 背景消し用に、透明部分は白と合成した色で見る
+  let msg='';
+  if(hasAlpha){ msg='透明な背景の画像でした。そのまま使います。'; }
+  else if($('rmbg').checked){ removeBackground(data,w,h,fg); msg='背景を消しました。'; }
+  // 範囲を切り出す
+  let x0=w,x1=-1,y0=h,y1=-1;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++) if(fg[y*w+x]){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  if(x1<0){ $('msg').textContent='キャラが見つかりませんでした。「背景を消す」をオフにして試してください。'; return; }
+  const pad=2; x0=Math.max(0,x0-pad); y0=Math.max(0,y0-pad); x1=Math.min(w-1,x1+pad); y1=Math.min(h-1,y1+pad);
+  const cw=x1-x0+1, ch=y1-y0+1;
+
+  // 色を決める
+  let pal=null; const lab=new Int16Array(cw*ch).fill(-1);
+  const useFC=$('fc').checked;
+  const R=new Uint8Array(cw*ch),G=new Uint8Array(cw*ch),B=new Uint8Array(cw*ch);
+  const samples=[];
+  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){
+    const si=(y+y0)*w+(x+x0), o=y*cw+x;
+    if(!fg[si]) continue;
+    R[o]=data[si*4]; G[o]=data[si*4+1]; B[o]=data[si*4+2];
+    if(((x*7+y*13)%7)===0) samples.push(R[o],G[o],B[o]);
+  }
+  if(useFC){
+    pal=pickNES(samples,K);
+    for(let o=0;o<cw*ch;o++){
+      const si=((o/cw|0)+y0)*w+(o%cw+x0); if(fg[si]) lab[o]=nearestIdx(R[o],G[o],B[o],pal);
+    }
+    if($('denoise').checked){
+      const prev=lab.slice(), cnt=new Int16Array(pal.length);
+      for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){
+        const o=y*cw+x; if(prev[o]<0) continue;
+        cnt.fill(0);
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          const nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=cw||ny>=ch) continue;
+          const l=prev[ny*cw+nx]; if(l>=0) cnt[l]++;
+        }
+        let b=prev[o]; for(let k=0;k<pal.length;k++) if(cnt[k]>cnt[b]) b=k;
+        lab[o]=b;
+      }
+    }
+  }
+  const out=document.createElement('canvas'); out.width=cw; out.height=ch;
+  const ox=out.getContext('2d'), img=ox.createImageData(cw,ch);
+  for(let o=0;o<cw*ch;o++){
+    const si=((o/cw|0)+y0)*w+(o%cw+x0); if(!fg[si]) continue;
+    const q=o*4;
+    if(useFC){ const c=pal[lab[o]]; img.data[q]=c[0]; img.data[q+1]=c[1]; img.data[q+2]=c[2]; }
+    else{ img.data[q]=R[o]; img.data[q+1]=G[o]; img.data[q+2]=B[o]; }
+    img.data[q+3]=255;
+  }
+  ox.putImageData(img,0,0);
+  resultCanvas=out;
+  // 元の絵（同じ範囲）
+  const oc=document.createElement('canvas'); oc.width=cw; oc.height=ch;
+  oc.getContext('2d').drawImage(cv,x0,y0,cw,ch,0,0,cw,ch); origCanvas=oc;
+  $('msg').textContent=msg;
+  $('pal').innerHTML=useFC?pal.map(c=>`<i style="background:rgb(${c[0]},${c[1]},${c[2]})"></i>`).join(''):'';
+  $('info').textContent=`${cw}×${ch}ピクセル`;
+  draw();
+}
+function draw(){
+  if(!resultCanvas) return;
+  const c=$('outC'); c.width=resultCanvas.width; c.height=resultCanvas.height;
+  const x=c.getContext('2d'); x.clearRect(0,0,c.width,c.height);
+  if(showOrig){
+    // 元の色のまま、背景だけ消した状態で見せる
+    x.drawImage(origCanvas,0,0); x.globalCompositeOperation='destination-in'; x.drawImage(resultCanvas,0,0);
+  }else x.drawImage(resultCanvas,0,0);
+}
+
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const img=new Image(); img.onload=()=>{ srcImg=img; showOrig=false; $('cmp').textContent='元の色と見比べる'; process(); };
+  img.src=URL.createObjectURL(f);
+});
+$('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
+['rmbg','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
+$('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
+$('dl').addEventListener('click',()=>{
+  if(!resultCanvas) return;
+  resultCanvas.toBlob(b=>{
+    const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='fc-color.png';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  },'image/png');
+});
+</script>
+</body>
+</html>
