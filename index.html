@@ -62,9 +62,12 @@
   <div class="stage"><canvas id="outC"></canvas></div>
   <div class="pal" id="pal"></div>
   <div class="two">
-    <button class="btn main" id="dl">透明PNGで保存</button>
-    <button class="btn" id="cmp">元の色と見比べる</button>
+    <button class="btn main" id="share">写真アプリに保存</button>
+    <button class="btn" id="dl">ファイルに保存</button>
   </div>
+  <button class="btn" id="cmp">元の色と見比べる</button>
+  <div class="hint" id="shareHint">「写真アプリに保存」を押すと出てくる一覧から「画像を保存」を選んでください。</div>
+  <img id="lp" alt="" style="display:none;max-width:100%;margin-top:8px;image-rendering:pixelated;background:#333">
   <div class="hint" id="info"></div>
 </div>
 
@@ -75,7 +78,7 @@ const NES_HEX=["3C3C3C","7C7C7C","0000FC","0000BC","4428BC","940084","A80020","A
 "FCFCFC","A4E4FC","B8B8F8","D8B8F8","F8B8F8","F8A4C0","F0D0B0","FCE0A8","F8D878","D8F878","B8F8B8","B8F8D8","00FCFC","F8D8F8"];
 const NES=NES_HEX.map(h=>[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]);
 const $=id=>document.getElementById(id);
-let srcImg=null, resultCanvas=null, origCanvas=null, showOrig=false;
+let srcImg=null, resultBlob=null, resultCanvas=null, origCanvas=null, showOrig=false;
 
 const dist=(a,b)=>{const dr=a[0]-b[0],dg=a[1]-b[1],db=a[2]-b[2];return .30*dr*dr+.59*dg*dg+.11*db*db;};
 function nearestIdx(r,g,b,pal){
@@ -259,7 +262,7 @@ function process(){
     img.data[q+3]=255;
   }
   ox.putImageData(img,0,0);
-  resultCanvas=out;
+  resultCanvas=out; resultBlob=null; out.toBlob(b=>{ resultBlob=b; },'image/png');
   // 元の絵（同じ範囲）
   const oc=document.createElement('canvas'); oc.width=cw; oc.height=ch;
   oc.getContext('2d').drawImage(cv,x0,y0,cw,ch,0,0,cw,ch); origCanvas=oc;
@@ -286,6 +289,16 @@ $('file').addEventListener('change',e=>{
 $('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
 ['rmbg','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
 $('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
+$('share').addEventListener('click',async()=>{
+  if(!resultBlob) { $('shareHint').textContent='少し待ってからもう一度押してください。'; return; }
+  const f=new File([resultBlob],'fc-color.png',{type:'image/png'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  // 共有が使えないときは、画像を表示して長押しで保存してもらう
+  const lp=$('lp'); lp.src=URL.createObjectURL(resultBlob); lp.style.display='block';
+  $('shareHint').textContent='下の画像を長押しして「写真に追加」を選んでください。';
+});
 $('dl').addEventListener('click',()=>{
   if(!resultCanvas) return;
   resultCanvas.toBlob(b=>{
