@@ -27,9 +27,9 @@
   #file{display:none}
   .stage{display:flex;justify-content:center;align-items:center;min-height:120px;
          background:conic-gradient(#222 25%,#333 0 50%,#222 0 75%,#333 0) 0 0/16px 16px;
-         border-radius:6px;padding:8px;overflow:auto}
+         border-radius:6px;padding:8px;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;position:relative}
   canvas{max-width:100%;height:auto;image-rendering:pixelated}
-  #outC{max-height:460px;width:auto}
+  #outC{max-height:460px;width:auto;transform-origin:0 0;touch-action:none;will-change:transform}
   .pal{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
   .pal i{width:22px;height:22px;border:1px solid #fff;border-radius:3px;display:block}
   .hint{font-size:12px;opacity:.8;margin-top:6px;line-height:1.5}
@@ -71,6 +71,8 @@
 <div class="win">
   <h2>③ できあがり</h2>
   <div class="stage"><canvas id="outC"></canvas></div>
+  <div class="hint" style="margin:6px 0 0">2本指で、ひろげるとズーム、動かすと場所が動きます。1本指（消すモードのとき）で消せます。</div>
+  <button class="btn" id="zoomReset" style="margin-top:6px">ズームをもどす</button>
   <div class="two">
     <button class="btn" id="mFill">タップで消す</button>
     <button class="btn" id="mBrush">なぞって消す</button>
@@ -97,7 +99,13 @@
     <option value="0.333333">3分の1</option>
     <option value="0.25" selected>4分の1</option>
     <option value="0.166667">6分の1</option>
+    <option value="h120">わざと粗く：高さ約120ドット</option>
+    <option value="h96">わざと粗く：高さ約96ドット</option>
+    <option value="h80">わざと粗く：高さ約80ドット</option>
+    <option value="h64">わざと粗く：高さ約64ドット</option>
+    <option value="h48">わざと粗く：高さ約48ドット</option>
   </select>
+  <div class="hint">「わざと粗く」は、絵の高さが指定のドット数になるまで小さくします。下の絵も、その粗さで表示されます。</div>
   <div class="hint" id="sizeInfo"></div>
   <div class="two">
     <button class="btn main" id="share">写真アプリに保存</button>
@@ -342,7 +350,7 @@ function process(){
     img.data[q+3]=255;
   }
   ox.putImageData(img,0,0);
-  resultCanvas=out; undoStack.length=0; updateBlob();
+  resultCanvas=out; undoStack.length=0; resetZoom(); updateBlob();
   // 元の絵（同じ範囲）
   const oc=document.createElement('canvas'); oc.width=cw; oc.height=ch;
   oc.getContext('2d').drawImage(cv,x0,y0,cw,ch,0,0,cw,ch); origCanvas=oc;
@@ -352,6 +360,7 @@ function process(){
   draw();
 }
 // 小さくするとき：各ブロックでいちばん多い色を選ぶ（にじまず、ドットがくっきり残る）
+let SAL=1.2;
 function shrink(src,f){
   const w=Math.max(1,Math.round(src.width*f)), h=Math.max(1,Math.round(src.height*f));
   if(f>=1){ const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; c.getContext('2d').drawImage(src,0,0); return c; }
@@ -368,15 +377,29 @@ function shrink(src,f){
         const k=(sd[i]<<16)|(sd[i+1]<<8)|sd[i+2]; m.set(k,(m.get(k)||0)+1);
       }
       if(opaque*2<total||!opaque) continue;
-      let bk=0,bc=0; m.forEach((c2,k)=>{ if(c2>bc){bc=c2;bk=k;} });
+      // いちばん多い色を基本に、目や口のような「ぽつんと目立つ色」も少し有利にして、細かい部分がつぶれにくくする
+      let mr=0,mg=0,mb=0,mt=0; m.forEach((c2,k)=>{ mr+=(k>>16)*c2; mg+=((k>>8)&255)*c2; mb+=(k&255)*c2; mt+=c2; });
+      mr/=mt; mg/=mt; mb/=mt;
+      let bk=0,bc=-1; m.forEach((c2,k)=>{
+        const dr=(k>>16)-mr, dg=((k>>8)&255)-mg, db=(k&255)-mb;
+        const sal=Math.min(1,(.30*dr*dr+.59*dg*dg+.11*db*db)/6000);
+        const sc=c2*(1+SAL*sal); if(sc>bc){bc=sc;bk=k;}
+      });
       const o=(y*w+xx)*4; img.data[o]=bk>>16; img.data[o+1]=(bk>>8)&255; img.data[o+2]=bk&255; img.data[o+3]=255;
     }
   }
   x.putImageData(img,0,0); return c;
 }
+let coarsePrev=null;
+function scaleFactor(){
+  const v=$('size').value; if(!resultCanvas) return 1;
+  return v[0]==='h' ? Math.min(1,(+v.slice(1))/resultCanvas.height) : +v;
+}
 function updateBlob(){
   resultBlob=null; if(!resultCanvas) return;
-  const c=shrink(resultCanvas,+$('size').value), w=c.width, h=c.height;
+  const c=shrink(resultCanvas,scaleFactor()), w=c.width, h=c.height;
+  coarsePrev=($('size').value[0]==='h')?c:null;
+  if(!stroking) draw();
   c.toBlob(b=>{ resultBlob=b; $('sizeInfo').textContent=`保存される大きさ：${w}×${h}ピクセル（約${Math.max(1,Math.round(b.size/1024))}KB）`; },'image/png');
 }
 function draw(){
@@ -386,7 +409,8 @@ function draw(){
   if(showOrig){
     // 元の色のまま、背景だけ消した状態で見せる
     x.drawImage(origCanvas,0,0); x.globalCompositeOperation='destination-in'; x.drawImage(resultCanvas,0,0);
-  }else x.drawImage(resultCanvas,0,0);
+  }else if(coarsePrev&&!stroking){ x.imageSmoothingEnabled=false; x.drawImage(coarsePrev,0,0,c.width,c.height); }
+  else x.drawImage(resultCanvas,0,0);
 }
 
 $('file').addEventListener('change',e=>{
@@ -458,25 +482,73 @@ function fillErase(sx,sy){
   x.putImageData(im,0,0); return n>0;
 }
 function brushErase(cx,cy){
-  const c=resultCanvas, x=c.getContext('2d'), r=Math.max(2,Math.round(c.width*0.006));
+  const c=resultCanvas, x=c.getContext('2d'), r=Math.max(1,Math.round(c.width*0.006/Math.sqrt(zS)));
   x.save(); x.globalCompositeOperation='destination-out'; x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.fill(); x.restore();
 }
 let stroking=false, lastPt=null;
-$('outC').addEventListener('pointerdown',e=>{
-  if(!editMode||!resultCanvas) return; e.preventDefault();
-  $('outC').setPointerCapture&&$('outC').setPointerCapture(e.pointerId);
-  const [px,py]=pt(e); snap();
-  if(editMode==='fill'){ if(!fillErase(px,py)) undoStack.pop(); updateBlob(); draw(); }
-  else{ stroking=true; lastPt=[px,py]; brushErase(px,py); draw(); }
+// ---- ズーム・移動（窓の大きさはそのまま、絵だけ動かす）----
+let zS=1, zX=0, zY=0;
+function applyZoom(){ $('outC').style.transform=(zS===1&&zX===0&&zY===0)?'':`translate(${zX}px,${zY}px) scale(${zS})`; }
+function resetZoom(){ zS=1; zX=0; zY=0; applyZoom(); }
+$('zoomReset').addEventListener('click',resetZoom);
+function clampZoom(Lx,Ly){
+  const c=$('outC'), st=c.parentElement.getBoundingClientRect(), w=c.offsetWidth*zS, h=c.offsetHeight*zS, m=40;
+  zX=Math.min(st.right-Lx-m, Math.max(st.left-Lx-w+m, zX));
+  zY=Math.min(st.bottom-Ly-m, Math.max(st.top-Ly-h+m, zY));
+}
+const ptrs=new Map(); let gest=null, lockUntilUp=false, tap=null;
+const outC=$('outC');
+function dist2(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
+outC.addEventListener('pointerdown',e=>{
+  if(!resultCanvas) return; e.preventDefault();
+  try{ outC.setPointerCapture(e.pointerId); }catch(_){}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size>=2){
+    // 2本指：途中の消しゴムは取り消して、ズーム・移動を始める
+    if(stroking){ stroking=false; const im=undoStack.pop(); if(im) resultCanvas.getContext('2d').putImageData(im,0,0); draw(); }
+    tap=null; lockUntilUp=true;
+    const [a,b]=[...ptrs.values()], r=outC.getBoundingClientRect(), Lx=r.left-zX, Ly=r.top-zY;
+    const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+    gest={d0:dist2(a,b)||1, s0:zS, Lx, Ly, u0:(mx-Lx-zX)/zS, v0:(my-Ly-zY)/zS};
+    return;
+  }
+  if(lockUntilUp) return;
+  if(!editMode){ // 消すモードでないとき：ズーム中なら1本指でも動かせる
+    if(zS>1){ const r=outC.getBoundingClientRect(); gest={pan:true,sx:e.clientX,sy:e.clientY,x0:zX,y0:zY,Lx:r.left-zX,Ly:r.top-zY}; }
+    return;
+  }
+  if(editMode==='fill'){ tap={x:e.clientX,y:e.clientY,id:e.pointerId}; return; }
+  const [px,py]=pt(e); snap(); stroking=true; lastPt=[px,py]; brushErase(px,py); draw();
 });
-$('outC').addEventListener('pointermove',e=>{
-  if(!stroking) return; e.preventDefault();
+outC.addEventListener('pointermove',e=>{
+  if(!ptrs.has(e.pointerId)) return; e.preventDefault();
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size>=2&&gest&&!gest.pan){
+    const [a,b]=[...ptrs.values()], mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+    zS=Math.max(1,Math.min(16,gest.s0*dist2(a,b)/gest.d0));
+    zX=mx-gest.Lx-zS*gest.u0; zY=my-gest.Ly-zS*gest.v0;
+    clampZoom(gest.Lx,gest.Ly); applyZoom(); return;
+  }
+  if(lockUntilUp) return;
+  if(gest&&gest.pan){ zX=gest.x0+(e.clientX-gest.sx); zY=gest.y0+(e.clientY-gest.sy); clampZoom(gest.Lx,gest.Ly); applyZoom(); return; }
+  if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12) tap=null; // 動いたらタップではない
+  if(!stroking) return;
   const [px,py]=pt(e), [lx,ly]=lastPt, n=Math.max(1,Math.ceil(Math.hypot(px-lx,py-ly)/2));
   for(let k=1;k<=n;k++) brushErase(lx+(px-lx)*k/n, ly+(py-ly)*k/n);
   lastPt=[px,py]; draw();
 });
-const endStroke=()=>{ if(stroking){ stroking=false; updateBlob(); } };
-$('outC').addEventListener('pointerup',endStroke); $('outC').addEventListener('pointercancel',endStroke);
+function ptrEnd(e){
+  const had=ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
+  if(!had) return;
+  if(tap&&tap.id===e.pointerId&&e.type==='pointerup'&&!lockUntilUp){
+    const [px,py]=pt(e); snap(); if(!fillErase(px,py)) undoStack.pop(); updateBlob(); draw();
+  }
+  tap=null;
+  if(stroking){ stroking=false; updateBlob(); }
+  if(ptrs.size===0){ lockUntilUp=false; gest=null; }
+  else if(ptrs.size===1&&gest&&!gest.pan){ gest=null; } // 2→1本：ここからは何も起きない（指を全部離すまで）
+}
+outC.addEventListener('pointerup',ptrEnd); outC.addEventListener('pointercancel',ptrEnd);
 </script>
 </body>
 </html>
