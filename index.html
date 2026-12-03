@@ -151,23 +151,23 @@ function removeBackground(d,w,h,fg,holes){
   for(let i=0;i<N;i++){
     if(!fg[i]) continue;
     const [hh,sat,v]=hsvAt(d,i);
-    if(sat>0.22&&v>0.45&&hh>=185&&hh<=240) blue[i]=1;
+    if(sat>0.22&&v>0.45&&hh>=185&&hh<=222) blue[i]=1;
   }
   const bl=label(blue,w,h,false);
   let big=0; bl.comps.forEach(c=>{ if(c.area>big) big=c.area; });
   if(big>=0.08*N){
-    const minA=Math.max(1500,0.001*N), rem=new Uint8Array(N);
+    const minA=Math.max(1500,0.001*N), bigA=Math.max(minA,0.03*big), rem=new Uint8Array(N);
     let sr=0,sg=0,sb=0,sn=0;
-    for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&bl.comps[l-1].area>=minA){ rem[i]=1; sr+=d[i*4]; sg+=d[i*4+1]; sb+=d[i*4+2]; sn++; } }
+    for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&bl.comps[l-1].area>=Math.max(minA,0.03*big)){ rem[i]=1; sr+=d[i*4]; sg+=d[i*4+1]; sb+=d[i*4+2]; sn++; } }
     // キャラのすき間にのぞく小さな青い穴（背景と同じ青で、ぎっしりつまった塊）も消す
     if(holes){
       const bgc=[sr/sn,sg/sn,sb/sn], acc=bl.comps.map(()=>[0,0,0]);
       for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l){ const a=acc[l-1]; a[0]+=d[i*4]; a[1]+=d[i*4+1]; a[2]+=d[i*4+2]; } }
       const smallOK=bl.comps.map((c,k)=>{
-        if(c.area>=minA||c.area<12) return false;
+        if(c.area>=bigA||c.area<12) return false;
         const m=[acc[k][0]/c.area,acc[k][1]/c.area,acc[k][2]/c.area];
         const fill=c.area/((c.x1-c.x0+1)*(c.y1-c.y0+1));
-        return dist(m,bgc)<=2500&&fill>=0.45;
+        return dist(m,bgc)<=2500&&fill>=0.45&&Math.abs(m[0]-bgc[0])<=22&&Math.abs(m[1]-bgc[1])<=22&&Math.abs(m[2]-bgc[2])<=22;
       });
       for(let i=0;i<N;i++){ const l=bl.lab[i]; if(l&&smallOK[l-1]) rem[i]=1; }
     }
@@ -184,7 +184,7 @@ function removeBackground(d,w,h,fg,holes){
     const q=[]; for(let i=0;i<N;i++) if(rem[i]) q.push(i);
     while(q.length){
       const i=q.pop(), x=i%w, y=(i/w)|0;
-      const tryp=j=>{ if(!rem[j]&&fg[j]){ const [hh,sat,v]=hsvAt(d,j); if(sat>0.06&&v>0.55&&hh>=180&&hh<=250){ rem[j]=1; q.push(j); } } };
+      const tryp=j=>{ if(!rem[j]&&fg[j]){ const [hh,sat,v]=hsvAt(d,j); if(sat>0.06&&v>0.55&&hh>=180&&hh<=218){ rem[j]=1; q.push(j); } } };
       if(x>0)tryp(i-1); if(x<w-1)tryp(i+1); if(y>0)tryp(i-w); if(y<h-1)tryp(i+w);
     }
     for(let i=0;i<N;i++) if(rem[i]) fg[i]=0;
@@ -205,11 +205,13 @@ function removeBackground(d,w,h,fg,holes){
     }
   }
   // 3) 丸い枠の線など、画像いっぱいに広がる細い塊を消す／小さなゴミも消す
+  const ringHint=rl.every(v=>v>0&&v<0.05*Math.min(w,h));
   const fl=label(fg,w,h,true); let maxA=0; fl.comps.forEach(c=>{ if(c.area>maxA) maxA=c.area; });
   const minKeep=Math.max(300,0.0002*N), drop=new Uint8Array(fl.comps.length+1);
   fl.comps.forEach(c=>{
     const ring=(c.x1-c.x0+1>=0.9*w)&&(c.y1-c.y0+1>=0.9*h)&&(c.area<maxA||c.area<0.25*(c.x1-c.x0+1)*(c.y1-c.y0+1));
-    if(c.area<minKeep||ring) drop[c.id]=1;
+    const edge=(c.x0<=0||c.y0<=0||c.x1>=w-1||c.y1>=h-1);
+    if(c.area<minKeep||ring||(edge&&c.area<0.08*maxA&&ringHint)) drop[c.id]=1;
   });
   for(let i=0;i<N;i++) if(fg[i]&&drop[fl.lab[i]]) fg[i]=0;
 }
