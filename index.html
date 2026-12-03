@@ -63,6 +63,15 @@
   <h2>③ できあがり</h2>
   <div class="stage"><canvas id="outC"></canvas></div>
   <div class="pal" id="pal"></div>
+  <label class="row">保存サイズ（小さくすると軽くなる）</label>
+  <select id="size">
+    <option value="1">そのまま</option>
+    <option value="0.5">半分</option>
+    <option value="0.333333">3分の1</option>
+    <option value="0.25" selected>4分の1</option>
+    <option value="0.166667">6分の1</option>
+  </select>
+  <div class="hint" id="sizeInfo"></div>
   <div class="two">
     <button class="btn main" id="share">写真アプリに保存</button>
     <button class="btn" id="dl">ファイルに保存</button>
@@ -277,7 +286,7 @@ function process(){
     img.data[q+3]=255;
   }
   ox.putImageData(img,0,0);
-  resultCanvas=out; resultBlob=null; out.toBlob(b=>{ resultBlob=b; },'image/png');
+  resultCanvas=out; updateBlob();
   // 元の絵（同じ範囲）
   const oc=document.createElement('canvas'); oc.width=cw; oc.height=ch;
   oc.getContext('2d').drawImage(cv,x0,y0,cw,ch,0,0,cw,ch); origCanvas=oc;
@@ -285,6 +294,34 @@ function process(){
   $('pal').innerHTML=useFC?pal.map(c=>`<i style="background:rgb(${c[0]},${c[1]},${c[2]})"></i>`).join(''):'';
   $('info').textContent=`${cw}×${ch}ピクセル`;
   draw();
+}
+// 小さくするとき：各ブロックでいちばん多い色を選ぶ（にじまず、ドットがくっきり残る）
+function shrink(src,f){
+  const w=Math.max(1,Math.round(src.width*f)), h=Math.max(1,Math.round(src.height*f));
+  if(f>=1){ const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; c.getContext('2d').drawImage(src,0,0); return c; }
+  const sd=src.getContext('2d').getImageData(0,0,src.width,src.height).data, sw=src.width;
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d'), img=x.createImageData(w,h);
+  for(let y=0;y<h;y++){
+    const sy0=Math.floor(y/f), sy1=Math.min(src.height,Math.max(sy0+1,Math.floor((y+1)/f)));
+    for(let xx=0;xx<w;xx++){
+      const sx0=Math.floor(xx/f), sx1=Math.min(sw,Math.max(sx0+1,Math.floor((xx+1)/f)));
+      const m=new Map(); let opaque=0,total=0;
+      for(let yy=sy0;yy<sy1;yy++)for(let x2=sx0;x2<sx1;x2++){
+        const i=(yy*sw+x2)*4; total++;
+        if(sd[i+3]<128) continue; opaque++;
+        const k=(sd[i]<<16)|(sd[i+1]<<8)|sd[i+2]; m.set(k,(m.get(k)||0)+1);
+      }
+      if(opaque*2<total||!opaque) continue;
+      let bk=0,bc=0; m.forEach((c2,k)=>{ if(c2>bc){bc=c2;bk=k;} });
+      const o=(y*w+xx)*4; img.data[o]=bk>>16; img.data[o+1]=(bk>>8)&255; img.data[o+2]=bk&255; img.data[o+3]=255;
+    }
+  }
+  x.putImageData(img,0,0); return c;
+}
+function updateBlob(){
+  resultBlob=null; if(!resultCanvas) return;
+  const c=shrink(resultCanvas,+$('size').value), w=c.width, h=c.height;
+  c.toBlob(b=>{ resultBlob=b; $('sizeInfo').textContent=`保存される大きさ：${w}×${h}ピクセル（約${Math.max(1,Math.round(b.size/1024))}KB）`; },'image/png');
 }
 function draw(){
   if(!resultCanvas) return;
@@ -301,6 +338,7 @@ $('file').addEventListener('change',e=>{
   const img=new Image(); img.onload=()=>{ srcImg=img; showOrig=false; $('cmp').textContent='元の色と見比べる'; process(); };
   img.src=URL.createObjectURL(f);
 });
+$('size').addEventListener('change',updateBlob);
 $('colors').addEventListener('input',()=>{ $('vK').textContent=$('colors').value; process(); });
 ['rmbg','holes','fc','denoise'].forEach(id=>$(id).addEventListener('change',process));
 $('cmp').addEventListener('click',()=>{ showOrig=!showOrig; $('cmp').textContent=showOrig?'ファミコン色に戻す':'元の色と見比べる'; draw(); });
@@ -315,11 +353,9 @@ $('share').addEventListener('click',async()=>{
   $('shareHint').textContent='下の画像を長押しして「写真に追加」を選んでください。';
 });
 $('dl').addEventListener('click',()=>{
-  if(!resultCanvas) return;
-  resultCanvas.toBlob(b=>{
-    const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='fc-color.png';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
-  },'image/png');
+  if(!resultBlob) return;
+  const a=document.createElement('a'); a.href=URL.createObjectURL(resultBlob); a.download='fc-color.png';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 });
 </script>
 </body>
