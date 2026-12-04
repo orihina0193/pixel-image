@@ -71,8 +71,19 @@
 <div class="win">
   <h2>③ できあがり</h2>
   <div class="stage"><canvas id="outC"></canvas></div>
-  <div class="hint" style="margin:6px 0 0">2本指で、ひろげるとズーム、動かすと場所が動きます。1本指（消すモードのとき）で消せます。</div>
+  <div class="hint" style="margin:6px 0 0">2本指で、ひろげるとズーム、動かすと場所が動きます。「なぞって消す」は、触っている間、指の上に拡大が出て、動かすと追いかけます。「タップで消す」は、長押しすると拡大が出て、指を動かして狙いを決め、離すと消えます。</div>
   <button class="btn" id="zoomReset" style="margin-top:6px">ズームをもどす</button>
+  <label class="row" style="margin-top:8px">「なぞって消す」の太さ（画面で見える大きさ）</label>
+  <div style="display:flex;align-items:center;gap:12px">
+    <select id="bsize" style="flex:1">
+      <option value="3">極小</option>
+      <option value="6">小</option>
+      <option value="10" selected>中</option>
+      <option value="16">大</option>
+      <option value="26">特大</option>
+    </select>
+    <span id="bprev" style="flex:none;width:60px;height:60px;display:flex;align-items:center;justify-content:center;background:#222;border-radius:6px"><i id="bdot" style="display:block;border-radius:50%;background:#ff6a6a"></i></span>
+  </div>
   <div class="two">
     <button class="btn" id="mFill">タップで消す</button>
     <button class="btn" id="mBrush">なぞって消す</button>
@@ -481,11 +492,41 @@ function fillErase(sx,sy){
   }
   x.putImageData(im,0,0); return n>0;
 }
-function brushErase(cx,cy){
-  const c=resultCanvas, x=c.getContext('2d'), r=Math.max(1,Math.round(c.width*0.006/Math.sqrt(zS)));
+function scr(){ return $('outC').getBoundingClientRect().width/resultCanvas.width; } // 画面の1pxが、絵の何ドット分か（逆数）
+function brushR(){ return Math.max(1,(+$('bsize').value)/scr()); }
+function showDot(){ const d=+$('bsize').value; const e=$('bdot'); e.style.width=e.style.height=(d*2)+'px'; }
+$('bsize').addEventListener('change',showDot); showDot();
+function brushErase(cx,cy,rr){
+  const c=resultCanvas, x=c.getContext('2d'), r=rr||brushR();
   x.save(); x.globalCompositeOperation='destination-out'; x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.fill(); x.restore();
 }
 let stroking=false, lastPt=null;
+// ---- 拡大ルーペ（指の上に出て、指を追いかける）----
+const LP=130, MAG=4;
+const loupe=document.createElement('div');
+loupe.style.cssText=`position:fixed;display:none;width:${LP}px;height:${LP}px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 10px #000a;overflow:hidden;z-index:50;pointer-events:none;background:#333`;
+const lc=document.createElement('canvas'); lc.width=lc.height=LP; lc.style.cssText='width:100%;height:100%;max-width:none;image-rendering:pixelated';
+loupe.appendChild(lc); document.body.appendChild(loupe);
+function showLoupe(cx,cy,px,py,mode){
+  const src=resultCanvas, k=scr(), x=lc.getContext('2d');
+  const sw=LP/(MAG*k); // 絵の何ドット幅を映すか
+  x.imageSmoothingEnabled=false; x.clearRect(0,0,LP,LP);
+  x.fillStyle='#333'; x.fillRect(0,0,LP,LP);
+  const sx=px-sw/2, sy=py-sw/2; x.drawImage(src,sx,sy,sw,sw,0,0,LP,LP);
+  // 狙う場所の目印
+  x.strokeStyle='#fff'; x.lineWidth=2;
+  if(mode==='brush'){
+    const r=brushR()*k*MAG; x.beginPath(); x.arc(LP/2,LP/2,r,0,Math.PI*2); x.stroke();
+    x.strokeStyle='#000'; x.lineWidth=1; x.beginPath(); x.arc(LP/2,LP/2,r+1.5,0,Math.PI*2); x.stroke();
+  }else{
+    x.beginPath(); x.moveTo(LP/2-14,LP/2); x.lineTo(LP/2+14,LP/2); x.moveTo(LP/2,LP/2-14); x.lineTo(LP/2,LP/2+14); x.stroke();
+    x.strokeStyle='#000'; x.lineWidth=1; x.strokeRect(LP/2-3,LP/2-3,6,6);
+  }
+  let lx=cx-LP/2, ly=cy-LP-34; if(ly<8) ly=cy+44;
+  lx=Math.max(6,Math.min(innerWidth-LP-6,lx));
+  loupe.style.left=lx+'px'; loupe.style.top=ly+'px'; loupe.style.display='block';
+}
+function hideLoupe(){ loupe.style.display='none'; }
 // ---- ズーム・移動（窓の大きさはそのまま、絵だけ動かす）----
 let zS=1, zX=0, zY=0;
 function applyZoom(){ $('outC').style.transform=(zS===1&&zX===0&&zY===0)?'':`translate(${zX}px,${zY}px) scale(${zS})`; }
@@ -506,7 +547,7 @@ outC.addEventListener('pointerdown',e=>{
   if(ptrs.size>=2){
     // 2本指：途中の消しゴムは取り消して、ズーム・移動を始める
     if(stroking){ stroking=false; const im=undoStack.pop(); if(im) resultCanvas.getContext('2d').putImageData(im,0,0); draw(); }
-    tap=null; lockUntilUp=true;
+    tap=null; lockUntilUp=true; hideLoupe();
     const [a,b]=[...ptrs.values()], r=outC.getBoundingClientRect(), Lx=r.left-zX, Ly=r.top-zY;
     const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
     gest={d0:dist2(a,b)||1, s0:zS, Lx, Ly, u0:(mx-Lx-zX)/zS, v0:(my-Ly-zY)/zS};
@@ -517,8 +558,12 @@ outC.addEventListener('pointerdown',e=>{
     if(zS>1){ const r=outC.getBoundingClientRect(); gest={pan:true,sx:e.clientX,sy:e.clientY,x0:zX,y0:zY,Lx:r.left-zX,Ly:r.top-zY}; }
     return;
   }
-  if(editMode==='fill'){ tap={x:e.clientX,y:e.clientY,id:e.pointerId}; return; }
-  const [px,py]=pt(e); snap(); stroking=true; lastPt=[px,py]; brushErase(px,py); draw();
+  if(editMode==='fill'){
+    tap={x:e.clientX,y:e.clientY,id:e.pointerId,aim:false};
+    const me=tap; setTimeout(()=>{ if(tap===me&&!lockUntilUp){ me.aim=true; const [px,py]=pt({clientX:me.cx??me.x,clientY:me.cy??me.y}); showLoupe(me.cx??me.x,me.cy??me.y,px,py,'fill'); } },350);
+    return;
+  }
+  const [px,py]=pt(e); snap(); stroking=true; lastPt=[px,py]; brushErase(px,py); draw(); showLoupe(e.clientX,e.clientY,px,py,'brush');
 });
 outC.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId)) return; e.preventDefault();
@@ -531,15 +576,20 @@ outC.addEventListener('pointermove',e=>{
   }
   if(lockUntilUp) return;
   if(gest&&gest.pan){ zX=gest.x0+(e.clientX-gest.sx); zY=gest.y0+(e.clientY-gest.sy); clampZoom(gest.Lx,gest.Ly); applyZoom(); return; }
-  if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12) tap=null; // 動いたらタップではない
+  if(tap){
+    if(tap.aim){ tap.cx=e.clientX; tap.cy=e.clientY; const [px,py]=pt(e); showLoupe(e.clientX,e.clientY,px,py,'fill'); return; }
+    if(Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12) tap=null; // 長押し前に動いたらタップではない
+    else { tap.cx=e.clientX; tap.cy=e.clientY; }
+  }
   if(!stroking) return;
-  const [px,py]=pt(e), [lx,ly]=lastPt, n=Math.max(1,Math.ceil(Math.hypot(px-lx,py-ly)/2));
-  for(let k=1;k<=n;k++) brushErase(lx+(px-lx)*k/n, ly+(py-ly)*k/n);
-  lastPt=[px,py]; draw();
+  const [px,py]=pt(e), [lx,ly]=lastPt, rr=brushR(), n=Math.max(1,Math.ceil(Math.hypot(px-lx,py-ly)/Math.max(1,rr/2)));
+  for(let k=1;k<=n;k++) brushErase(lx+(px-lx)*k/n, ly+(py-ly)*k/n, rr);
+  lastPt=[px,py]; draw(); showLoupe(e.clientX,e.clientY,px,py,'brush');
 });
 function ptrEnd(e){
   const had=ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
   if(!had) return;
+  hideLoupe();
   if(tap&&tap.id===e.pointerId&&e.type==='pointerup'&&!lockUntilUp){
     const [px,py]=pt(e); snap(); if(!fillErase(px,py)) undoStack.pop(); updateBlob(); draw();
   }
