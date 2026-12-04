@@ -401,17 +401,40 @@ function shrink(src,f){
   }
   x.putImageData(img,0,0); return c;
 }
+// 保存用：まわりの透明な余白と、ぽつんと離れたカスを切り落とす（キャラぴったりの大きさにする）
+function trimmed(src){
+  const w=src.width,h=src.height, d=src.getContext('2d').getImageData(0,0,w,h).data;
+  const lab=new Int32Array(w*h), areas=[0], st=[];
+  for(let i=0;i<w*h;i++){
+    if(d[i*4+3]<128||lab[i]) continue;
+    const id=areas.length; areas.push(0); lab[i]=id; st.push(i);
+    while(st.length){ const p=st.pop(); areas[id]++; const px=p%w, py=(p/w)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const nx=px+dx,ny=py+dy; if(nx<0||ny<0||nx>=w||ny>=h) continue;
+        const q=ny*w+nx; if(!lab[q]&&d[q*4+3]>=128){ lab[q]=id; st.push(q); } } }
+  }
+  let big=0; for(const a of areas) if(a>big) big=a;
+  if(!big) return src;
+  const keep=areas.map(a=>a>=big*0.002);
+  let x0=w,y0=h,x1=-1,y1=-1;
+  for(let i=0;i<w*h;i++){ const l=lab[i]; if(l&&keep[l]){ const x=i%w,y=(i/w)|0; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
+  const cw=x1-x0+1, ch=y1-y0+1, c=document.createElement('canvas'); c.width=cw; c.height=ch;
+  const x=c.getContext('2d'), img=x.createImageData(cw,ch);
+  for(let yy=0;yy<ch;yy++)for(let xx=0;xx<cw;xx++){ const si=(yy+y0)*w+xx+x0, l=lab[si];
+    if(l&&keep[l]){ const a=si*4,b=(yy*cw+xx)*4; img.data[b]=d[a]; img.data[b+1]=d[a+1]; img.data[b+2]=d[a+2]; img.data[b+3]=255; } }
+  x.putImageData(img,0,0); return c;
+}
 let coarsePrev=null;
 function scaleFactor(){
   const v=$('size').value; if(!resultCanvas) return 1;
-  return v[0]==='h' ? Math.min(1,(+v.slice(1))/resultCanvas.height) : +v;
+  return v[0]==='h' ? Math.min(1,(+v.slice(1))/trimmed(resultCanvas).height) : +v;
 }
 function updateBlob(){
   resultBlob=null; if(!resultCanvas) return;
-  const c=shrink(resultCanvas,scaleFactor()), w=c.width, h=c.height;
-  coarsePrev=($('size').value[0]==='h')?c:null;
+  const f=scaleFactor(), T=trimmed(resultCanvas);
+  const c=shrink(T,f), w=c.width, h=c.height;
+  coarsePrev=($('size').value[0]==='h')?shrink(resultCanvas,f):null;
   if(!stroking) draw();
-  c.toBlob(b=>{ resultBlob=b; $('sizeInfo').textContent=`保存される大きさ：${w}×${h}ピクセル（約${Math.max(1,Math.round(b.size/1024))}KB）`; },'image/png');
+  c.toBlob(b=>{ resultBlob=b; $('sizeInfo').textContent=`保存される大きさ：${w}×${h}ピクセル（余白は自動で切り落とし・約${Math.max(1,Math.round(b.size/1024))}KB）`; },'image/png');
 }
 function draw(){
   if(!resultCanvas) return;
